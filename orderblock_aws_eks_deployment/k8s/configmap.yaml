@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orderblock-config
+  namespace: orderblock
+data:
+  CORS_ORIGINS: "https://YOUR_DOMAIN"

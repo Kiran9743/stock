@@ -1,0 +1,60 @@
+name: Build and deploy OrderBlock
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  EKS_CLUSTER: orderblock-prod
+  K8S_NAMESPACE: orderblock
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GITHUB_ACTIONS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push backend
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SHA: ${{ github.sha }}
+        run: |
+          docker build -t "$REGISTRY/orderblock-api:$SHA" ./backend
+          docker push "$REGISTRY/orderblock-api:$SHA"
+
+      - name: Build and push frontend
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SHA: ${{ github.sha }}
+        run: |
+          docker build -t "$REGISTRY/orderblock-web:$SHA" ./frontend
+          docker push "$REGISTRY/orderblock-web:$SHA"
+
+      - name: Configure kubectl
+        run: aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+
+      - name: Deploy images
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SHA: ${{ github.sha }}
+        run: |
+          kubectl set image deployment/orderblock-api api="$REGISTRY/orderblock-api:$SHA" -n "$K8S_NAMESPACE"
+          kubectl set image deployment/orderblock-web web="$REGISTRY/orderblock-web:$SHA" -n "$K8S_NAMESPACE"
+          kubectl rollout status deployment/orderblock-api -n "$K8S_NAMESPACE" --timeout=180s
+          kubectl rollout status deployment/orderblock-web -n "$K8S_NAMESPACE" --timeout=180s
